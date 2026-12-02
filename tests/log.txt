@@ -1,0 +1,10 @@
+[INFO] logger_test_info
+[ERROR] logger_test_error
+[INFO] Reading file: reader_sample.txt
+[INFO] File loaded: reader_sample.txt
+[INFO] Reading file: reader_sample.txt
+[INFO] File loaded: reader_sample.txt
+[INFO] Reading file: reader_empty.txt
+[INFO] File loaded: reader_empty.txt
+[INFO] Reading file: reader_missing.txt
+[ERROR] Cannot open file: reader_missing.txt

@@ -1,0 +1,6 @@
+INFOProgram has started
+ERRORText error message
+INFOProgram has started
+ERRORText error message
+[INFO] Program has started
+[ERROR] Text error message
