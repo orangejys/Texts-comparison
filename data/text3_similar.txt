@@ -1,0 +1,1 @@
+Parallel programs can compare text documents efficiently. Each document is split into words and small groups of consecutive words. Similar documents share many groups. Results are saved in a file.

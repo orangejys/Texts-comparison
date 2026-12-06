@@ -1,2 +1,1 @@
-Threads can process documents in parallel.
-This program compares text files.
+Parallel programs can compare text documents efficiently. Each document is split into words and small groups of consecutive words. Similar documents share many groups. The program measures similarity using the Jaccard coefficient.

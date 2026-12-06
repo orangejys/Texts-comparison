@@ -1,40 +1,75 @@
 #include "Logger.h"
+
+#include <ctime>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <mutex>
-#include <fstream>
+#include <sstream>
+#include <stdexcept>
 
 namespace {
     std::mutex logMutex;
+    std::string logFilePath = "log.txt";
+
+    void writeLog(
+        const std::string& level,
+        const std::string& message,
+        std::ostream& console
+    )
+    {
+        std::lock_guard<std::mutex> lock(logMutex);
+
+        const auto now = std::time(nullptr);
+        const auto* local = std::localtime(&now);
+
+        std::ostringstream line;
+
+        if (local != nullptr) {
+            line << '['
+                 << std::put_time(local, "%Y-%m-%d %H:%M:%S")
+                 << "] ";
+        }
+
+        line << '[' << level << "] " << message;
+
+        std::ofstream file(logFilePath, std::ios::app);
+        file << line.str() << std::endl;
+
+        if (!file) {
+            throw std::runtime_error(
+                "Cannot write to log: " + logFilePath
+            );
+        }
+
+        console << line.str() << std::endl;
+    }
 }
 
-void Logger::info(const std::string &message)
+void Logger::setFilePath(const std::string& path)
 {
     std::lock_guard<std::mutex> lock(logMutex);
 
-    std::cout << "[INFO] "<< message << '\n';
+    if (path.empty()) {
+        throw std::invalid_argument("Log path must not be empty");
+    }
 
-    std::ofstream file("log.txt", std::ios::app);
-
-    file << "[INFO] " << message << std::endl;
+    std::ofstream file(path, std::ios::app);
+    file.close();
 
     if (!file) {
-        std::cerr << "[LOGGER ERROR] Cannot write to log.txt\n";
+        throw std::runtime_error("Cannot open log: " + path);
     }
-    
+
+    logFilePath = path;
 }
 
-void Logger::error(const std::string &message)
+void Logger::info(const std::string& message)
 {
-    std::lock_guard<std::mutex> lock(logMutex);
+    writeLog("INFO", message, std::cout);
+}
 
-    std::cerr << "[ERROR] "<< message << '\n';
-
-    std::ofstream file("log.txt", std::ios::app);
-
-    file << "[ERROR] " << message << std::endl;
-
-    if (!file) {
-        std::cerr << "[LOGGER ERROR] Cannot write to log.txt\n";
-    }
-    
+void Logger::error(const std::string& message)
+{
+    writeLog("ERROR", message, std::cerr);
 }
