@@ -1,6 +1,7 @@
 #include "FileReader.h"
 #include "Logger.h"
 #include "SequentialComparator.h"
+#include "ParallelComparator.h"
 
 #include <chrono>
 #include <cmath>
@@ -236,7 +237,7 @@ int main(int argc, char* argv[])
         Logger::setFilePath(options.log);
         loggerReady = true;
 
-        Logger::info("Program started; mode=sequential");
+        Logger::info("Program started; mode=parallel; threads=2");
 
         const auto loadStart =
             std::chrono::steady_clock::now();
@@ -251,10 +252,10 @@ int main(int argc, char* argv[])
             std::chrono::steady_clock::now();
 
         const auto results =
-            compareDocumentsSequential(
-                documents,
-                options.threshold
-            );
+        compareDocumentsParallel(
+            documents,
+            options.threshold
+        );  
 
         const auto compareEnd =
             std::chrono::steady_clock::now();
@@ -280,6 +281,49 @@ int main(int argc, char* argv[])
                 << result.similarity * 100.0
                 << "%\n";
         }
+
+        const auto pairs = buildComparisonPairs(documents.size());
+
+        std::cout << "Comparison tasks: " << pairs.size() << '\n';
+
+        for (const auto& pair : pairs) {
+            std::cout
+                << pair.first
+                << ' '
+                << pair.second
+                << '\n';
+        }
+
+
+        const std::size_t middle = pairs.size() / 2;
+
+        const auto firstPart = compareRange(
+            documents,
+            pairs,
+            0,
+            middle,
+            options.threshold
+        );
+
+        const auto secondPart = compareRange(
+
+            documents,
+            pairs,
+            middle,
+            pairs.size(),
+            options.threshold
+
+
+        );
+
+        std::cout << "First range matches: " << firstPart.size() << "\n";
+
+        std::cout << "Second range matches: " << secondPart.size() << "\n";
+
+
+
+
+
 
         saveResultsCsv(results, options.output);
 

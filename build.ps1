@@ -46,7 +46,8 @@ $sourceFiles = @(
     "FileReader.cpp",
     "TextProcessor.cpp",
     "Similarity.cpp",
-    "SequentialComparator.cpp"
+    "SequentialComparator.cpp",
+    "ParallelComparator.cpp"
 ) | ForEach-Object {
     Join-Path $projectRoot "src\$_"
 }
