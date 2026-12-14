@@ -23,7 +23,6 @@ std::vector<SimilarityResult> compareRange(
 
 std::vector<SimilarityResult> compareDocumentsParallel(
     const std::vector<Document>& documents,
-    double threshold
-
+    double threshold,
+    int threadCount
 );
-

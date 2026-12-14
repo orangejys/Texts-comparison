@@ -14,7 +14,7 @@ if (
         $Compiler = "D:\mingw64\bin\g++.exe"
     }
     else {
-        throw 'Compiler not found. Specify its path with -Compiler.'
+        throw 'g++ was not found. Specify its path with -Compiler.'
     }
 }
 
@@ -41,13 +41,13 @@ else {
 }
 
 $sourceFiles = @(
-    "main.cpp",
     "Logger.cpp",
     "FileReader.cpp",
     "TextProcessor.cpp",
     "Similarity.cpp",
     "SequentialComparator.cpp",
-    "ParallelComparator.cpp"
+    "ParallelComparator.cpp",
+    "DocumentGenerator.cpp"
 ) | ForEach-Object {
     Join-Path $projectRoot "src\$_"
 }
@@ -56,7 +56,11 @@ $applicationPath = Join-Path $binDirectory "Texts_comparison.exe"
 
 Write-Host "Building application..."
 
-& $Compiler @compilerFlags @sourceFiles -o $applicationPath
+& $Compiler `
+    @compilerFlags `
+    @sourceFiles `
+    (Join-Path $projectRoot "src\main.cpp") `
+    -o $applicationPath
 
 if ($LASTEXITCODE -ne 0) {
     throw "Application build failed."

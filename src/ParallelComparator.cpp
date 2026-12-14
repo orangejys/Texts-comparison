@@ -5,6 +5,7 @@
 
 
 #include <cmath>
+#include <algorithm>
 #include <stdexcept>
 #include <exception>
 #include <thread>
@@ -79,9 +80,16 @@ std::vector<SimilarityResult> compareRange(
 
 std::vector<SimilarityResult> compareDocumentsParallel(
     const std::vector<Document>& documents,
-    double threshold
+    double threshold,
+    int threadCount
 )
 {
+    if (threadCount <= 0) {
+        throw std::invalid_argument(
+            "Thread count must be positive"
+        );
+    }
+
     if (
         !std::isfinite(threshold) ||
         threshold < 0.0 ||
@@ -98,105 +106,125 @@ std::vector<SimilarityResult> compareDocumentsParallel(
         return {};
     }
 
-    const std::size_t middle = pairs.size() / 2;
+    // Не запускаем больше потоков, чем имеется заданий.
+    const std::size_t workerCount = std::min(
+        static_cast<std::size_t>(threadCount),
+        pairs.size()
+    );
 
-    std::vector<SimilarityResult> firstPart;
-    std::vector<SimilarityResult> secondPart;
+    std::vector<std::vector<SimilarityResult>> threadResults(
+        workerCount
+    );
 
-    std::exception_ptr firstError;
-    std::exception_ptr secondError;
+    std::vector<std::exception_ptr> errors(workerCount);
 
-    std::thread firstThread;
-    std::thread secondThread;
+    std::vector<std::thread> threads;
+    threads.reserve(workerCount);
 
-    Logger::info("Parallel comparison started: 2 threads");
+    const std::size_t baseSize =
+        pairs.size() / workerCount;
+
+    const std::size_t remainder =
+        pairs.size() % workerCount;
+
+    std::size_t begin = 0;
+
+    Logger::info(
+        "Parallel comparison started: requested threads=" +
+        std::to_string(threadCount) +
+        ", workers=" + std::to_string(workerCount)
+    );
 
     try {
-        firstThread = std::thread([&]() {
-            try {
-                Logger::info("Worker 1 started");
+        for (
+            std::size_t worker = 0;
+            worker < workerCount;
+            ++worker
+        ) {
+            const std::size_t taskCount =
+                baseSize + (worker < remainder ? 1 : 0);
 
-                firstPart = compareRange(
-                    documents,
-                    pairs,
-                    0,
-                    middle,
-                    threshold
-                );
+            const std::size_t end = begin + taskCount;
 
-                Logger::info(
-                    "Worker 1 finished: comparisons=" +
-                    std::to_string(middle) +
-                    ", matches=" +
-                    std::to_string(firstPart.size())
-                );
-            }
-            catch (...) {
-                firstError = std::current_exception();
-            }
-        });
+            threads.emplace_back(
+                [&, worker, begin, end]() {
+                    try {
+                        Logger::info(
+                            "Worker " +
+                            std::to_string(worker + 1) +
+                            " started: range=[" +
+                            std::to_string(begin) + ", " +
+                            std::to_string(end) + ")"
+                        );
 
-        secondThread = std::thread([&]() {
-            try {
-                Logger::info("Worker 2 started");
+                        threadResults[worker] = compareRange(
+                            documents,
+                            pairs,
+                            begin,
+                            end,
+                            threshold
+                        );
 
-                secondPart = compareRange(
-                    documents,
-                    pairs,
-                    middle,
-                    pairs.size(),
-                    threshold
-                );
+                        Logger::info(
+                            "Worker " +
+                            std::to_string(worker + 1) +
+                            " finished: comparisons=" +
+                            std::to_string(end - begin) +
+                            ", matches=" +
+                            std::to_string(
+                                threadResults[worker].size()
+                            )
+                        );
+                    }
+                    catch (...) {
+                        errors[worker] =
+                            std::current_exception();
+                    }
+                }
+            );
 
-                Logger::info(
-                    "Worker 2 finished: comparisons=" +
-                    std::to_string(pairs.size() - middle) +
-                    ", matches=" +
-                    std::to_string(secondPart.size())
-                );
-            }
-            catch (...) {
-                secondError = std::current_exception();
-            }
-        });
+            begin = end;
+        }
     }
     catch (...) {
-        // Если запуск потока не удался,
-        // ждём те потоки, которые уже запустились.
-        if (firstThread.joinable()) {
-            firstThread.join();
-        }
-
-        if (secondThread.joinable()) {
-            secondThread.join();
+        // Если запуск очередного потока не удался,
+        // ждём все уже запущенные потоки.
+        for (auto& thread : threads) {
+            if (thread.joinable()) {
+                thread.join();
+            }
         }
 
         throw;
     }
 
-    firstThread.join();
-    secondThread.join();
-
-    if (firstError) {
-        std::rethrow_exception(firstError);
+    for (auto& thread : threads) {
+        thread.join();
     }
 
-    if (secondError) {
-        std::rethrow_exception(secondError);
+    // Ошибки читаем только после завершения потоков.
+    for (const auto& error : errors) {
+        if (error) {
+            std::rethrow_exception(error);
+        }
     }
 
-    firstPart.insert(
-        firstPart.end(),
-        secondPart.begin(),
-        secondPart.end()
-    );
+    std::vector<SimilarityResult> results;
+
+    for (const auto& part : threadResults) {
+        results.insert(
+            results.end(),
+            part.begin(),
+            part.end()
+        );
+    }
 
     Logger::info(
         "Parallel comparison finished: comparisons=" +
         std::to_string(pairs.size()) +
         ", matches=" +
-        std::to_string(firstPart.size())
+        std::to_string(results.size())
     );
 
-    return firstPart;
+    return results;
 }

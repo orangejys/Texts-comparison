@@ -1,49 +1,81 @@
 #include "FileReader.h"
+#include "DocumentGenerator.h"
 #include "Logger.h"
-#include "SequentialComparator.h"
 #include "ParallelComparator.h"
+#include "SequentialComparator.h"
 
 #include <chrono>
 #include <cmath>
-#include <filesystem>
+#include <exception>
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
-namespace fs = std::filesystem;
+int main(int argc, char* argv[])
+{
+    try {
+        // 1. Основные настройки.
+        const std::string folder = "data";
+        const std::string outputPath = "results.csv";
 
-namespace {
-    struct Options {
-        std::string folder = "data";
-        int shingleSize = 3;
-        double threshold = 0.5;
-        std::string output = "results.csv";
-        std::string log = "log.txt";
-        bool help = false;
-    };
+        const int shingleSize = 3;
+        const double threshold = 0.5;
 
-    Options parseOptions(int argc, char* argv[])
-    {
-        Options options;
+        std::string mode = "parallel";
+        int threadCount = 4;
 
+        bool quiet = false;
+        bool verify = false;
+        bool generate = false;
+
+        // 2. Читаем параметры запуска.
         for (int i = 1; i < argc; ++i) {
             const std::string argument = argv[i];
 
-            if (
-                argument == "--help" ||
-                argument == "-h"
-            ) {
-                options.help = true;
+            if (argument == "--help") {
+                std::cout
+                    << "Text comparison (C++17)\n"
+                    << "  --mode sequential|parallel"
+                       "  Default: parallel\n"
+                    << "  --threads N"
+                       "                 Positive integer; default: 4\n"
+                    << "  --quiet"
+                       "                     Disable INFO logs\n"
+                    << "  --verify"
+                       "                    Compare both implementations\n"
+                    << "  --generate"
+                       "                  Add 100 generated documents "
+                       "to data and exit\n"
+                    << "  --help"
+                       "                      Show help\n"
+                    << "Input: data/*.txt or *.TXT, "
+                       "ASCII content.\n"
+                    << "Output: results.csv (overwritten), "
+                       "log.txt (appended).\n";
+
+                return 0;
+            }
+
+            if (argument == "--quiet") {
+                quiet = true;
+                continue;
+            }
+
+            if (argument == "--verify") {
+                verify = true;
+                continue;
+            }
+
+            if (argument == "--generate") {
+                generate = true;
                 continue;
             }
 
             if (
-                argument != "--folder" &&
-                argument != "--shingle-size" &&
-                argument != "--threshold" &&
-                argument != "--output" &&
-                argument != "--log"
+                argument != "--mode" &&
+                argument != "--threads"
             ) {
                 throw std::invalid_argument(
                     "Unknown option: " + argument
@@ -58,215 +90,183 @@ namespace {
 
             const std::string value = argv[++i];
 
-            if (
-                value.empty() ||
-                value.rfind("--", 0) == 0
-            ) {
-                throw std::invalid_argument(
-                    "Missing value for " + argument
-                );
-            }
-
-            if (argument == "--folder") {
-                options.folder = value;
-            }
-            else if (argument == "--output") {
-                options.output = value;
-            }
-            else if (argument == "--log") {
-                options.log = value;
+            if (argument == "--mode") {
+                mode = value;
             }
             else {
-                std::size_t parsed = 0;
-
                 try {
-                    if (argument == "--shingle-size") {
-                        options.shingleSize =
-                            std::stoi(value, &parsed);
+                    std::size_t parsed = 0;
 
-                        if (
-                            parsed != value.size() ||
-                            options.shingleSize <= 0
-                        ) {
-                            throw std::invalid_argument("size");
-                        }
-                    }
-                    else {
-                        options.threshold =
-                            std::stod(value, &parsed);
+                    threadCount = std::stoi(
+                        value,
+                        &parsed
+                    );
 
-                        if (
-                            parsed != value.size() ||
-                            !std::isfinite(options.threshold) ||
-                            options.threshold < 0 ||
-                            options.threshold > 1
-                        ) {
-                            throw std::invalid_argument(
-                                "threshold"
-                            );
-                        }
+                    if (
+                        parsed != value.size() ||
+                        threadCount <= 0
+                    ) {
+                        throw std::invalid_argument(
+                            "Invalid integer"
+                        );
                     }
                 }
                 catch (const std::exception&) {
                     throw std::invalid_argument(
-                        "Invalid value for " +
-                        argument + ": " + value
+                        "Invalid thread count: " + value
                     );
                 }
             }
         }
 
-        return options;
-    }
-
-    void validatePaths(const Options& options)
-    {
-        const auto folder =
-            fs::weakly_canonical(
-                fs::absolute(options.folder)
-            );
-
-        if (!fs::is_directory(folder)) {
-            throw std::runtime_error(
-                "Input folder does not exist: " +
-                options.folder
-            );
-        }
-
-        const auto output =
-            fs::weakly_canonical(
-                fs::absolute(options.output)
-            );
-
-        const auto log =
-            fs::weakly_canonical(
-                fs::absolute(options.log)
-            );
-
         if (
-            output == log ||
-            (
-                fs::exists(output) &&
-                fs::exists(log) &&
-                fs::equivalent(output, log)
-            )
+            mode != "sequential" &&
+            mode != "parallel"
         ) {
             throw std::invalid_argument(
-                "CSV output and log must be different files"
+                "Mode must be sequential or parallel"
             );
         }
 
-        for (const auto& destination : {output, log}) {
-            const auto extension =
-                destination.extension().string();
+        // 3. Настраиваем журнал.
+        Logger::setQuiet(quiet);
+        Logger::setFilePath("log.txt");
 
-            if (
-                destination.parent_path() == folder &&
-                (
-                    extension == ".txt" ||
-                    extension == ".TXT"
-                )
-            ) {
-                throw std::invalid_argument(
-                    "Do not save a .txt log/output "
-                    "inside the input folder"
-                );
-            }
+        Logger::info(
+            "Program started; mode=" + mode
+        );
 
-            if (fs::exists(destination)) {
-                for (
-                    const auto& entry :
-                    fs::directory_iterator(folder)
-                ) {
-                    const auto ext =
-                        entry.path().extension().string();
+        // Генерация — отдельная операция.
+        // После неё программа завершается.
+        if (generate) {
+            const int documentCount = 100;
+            const int wordsPerDocument = 1000;
 
-                    if (
-                        entry.is_regular_file() &&
-                        (ext == ".txt" || ext == ".TXT") &&
-                        fs::equivalent(
-                            destination,
-                            entry.path()
-                        )
-                    ) {
-                        throw std::invalid_argument(
-                            "Output/log must not "
-                            "overwrite an input document"
-                        );
-                    }
-                }
-            }
-        }
-    }
+            Logger::info(
+                "Document generation started"
+            );
 
-    void printHelp()
-    {
-        std::cout
-            << "Text comparison (sequential, C++17)\n"
-            << "Usage: Texts_comparison [options]\n"
-            << "  --folder PATH       Input folder "
-               "(default: data), non-recursive\n"
-            << "  --shingle-size N    Words per shingle, "
-               "N > 0 (default: 3)\n"
-            << "  --threshold X       Minimum similarity "
-               "in [0,1] (default: 0.5)\n"
-            << "  --output PATH       CSV file, "
-               "overwritten (default: results.csv)\n"
-            << "  --log PATH          Log file, "
-               "appended (default: log.txt)\n"
-            << "  --help              Show this help\n"
-            << "Input: .txt / .TXT files with ASCII content; "
-               "a UTF-8 BOM is accepted.\n";
-    }
-}
+            generateDocuments(
+                folder,
+                documentCount,
+                wordsPerDocument
+            );
 
-int main(int argc, char* argv[])
-{
-    bool loggerReady = false;
+            std::cout
+                << "Generated documents: "
+                << documentCount
+                << "\nWords per document: "
+                << wordsPerDocument
+                << "\nFolder: "
+                << folder
+                << '\n';
 
-    try {
-        const auto options = parseOptions(argc, argv);
+            Logger::info(
+                "Document generation finished"
+            );
 
-        if (options.help) {
-            printHelp();
+            Logger::info(
+                "Program finished successfully"
+            );
+
             return 0;
         }
 
-        validatePaths(options);
+        // 4. Загружаем документы.
+        const auto documents = loadDocuments(
+            folder,
+            shingleSize
+        );
 
-        Logger::setFilePath(options.log);
-        loggerReady = true;
-
-        Logger::info("Program started; mode=parallel; threads=2");
-
-        const auto loadStart =
+        // 5. Выполняем выбранный вариант сравнения.
+        const auto start =
             std::chrono::steady_clock::now();
 
-        const auto documents =
-            loadDocuments(
-                options.folder,
-                options.shingleSize
+        std::vector<SimilarityResult> results;
+
+        if (mode == "sequential") {
+            results = compareDocumentsSequential(
+                documents,
+                threshold
             );
-
-        const auto compareStart =
-            std::chrono::steady_clock::now();
-
-        const auto results =
-        compareDocumentsParallel(
-            documents,
-            options.threshold
-        );  
-
-        const auto compareEnd =
-            std::chrono::steady_clock::now();
-
-        std::cout
-            << "\nMatching pairs "
-               "(similarity >= threshold):\n";
-
-        if (results.empty()) {
-            std::cout << "No matching pairs.\n";
         }
+        else {
+            results = compareDocumentsParallel(
+                documents,
+                threshold,
+                threadCount
+            );
+        }
+
+        const auto finish =
+            std::chrono::steady_clock::now();
+
+        const double milliseconds =
+            std::chrono::duration<double, std::milli>(
+                finish - start
+            ).count();
+
+        // 6. Проверяем ответ другой реализацией.
+        // Этот этап находится вне измеренного времени.
+        if (verify) {
+            std::vector<SimilarityResult> reference;
+
+            if (mode == "parallel") {
+                reference = compareDocumentsSequential(
+                    documents,
+                    threshold
+                );
+            }
+            else {
+                reference = compareDocumentsParallel(
+                    documents,
+                    threshold,
+                    threadCount
+                );
+            }
+
+            bool equal =
+                results.size() == reference.size();
+
+            if (equal) {
+                for (
+                    std::size_t i = 0;
+                    i < results.size();
+                    ++i
+                ) {
+                    const auto& actual = results[i];
+                    const auto& expected = reference[i];
+
+                    if (
+                        actual.firstFile != expected.firstFile ||
+                        actual.secondFile != expected.secondFile ||
+                        !std::isfinite(actual.similarity) ||
+                        !std::isfinite(expected.similarity) ||
+                        std::abs(
+                            actual.similarity -
+                            expected.similarity
+                        ) > 1e-12
+                    ) {
+                        equal = false;
+                        break;
+                    }
+                }
+            }
+
+            if (!equal) {
+                std::cerr << "Verification: FAILED\n";
+                return 1;
+            }
+
+            std::cout << "Verification: PASSED\n";
+        }
+
+        // 7. Выводим и сохраняем результаты.
+        std::cout
+            << "\nMode: " << mode
+            << "\nDocuments: " << documents.size()
+            << "\nMatching pairs: " << results.size()
+            << '\n';
 
         std::cout
             << std::fixed
@@ -282,100 +282,28 @@ int main(int argc, char* argv[])
                 << "%\n";
         }
 
-        const auto pairs = buildComparisonPairs(documents.size());
+        saveResultsCsv(results, outputPath);
 
-        std::cout << "Comparison tasks: " << pairs.size() << '\n';
-
-        for (const auto& pair : pairs) {
-            std::cout
-                << pair.first
-                << ' '
-                << pair.second
-                << '\n';
-        }
-
-
-        const std::size_t middle = pairs.size() / 2;
-
-        const auto firstPart = compareRange(
-            documents,
-            pairs,
-            0,
-            middle,
-            options.threshold
-        );
-
-        const auto secondPart = compareRange(
-
-            documents,
-            pairs,
-            middle,
-            pairs.size(),
-            options.threshold
-
-
-        );
-
-        std::cout << "First range matches: " << firstPart.size() << "\n";
-
-        std::cout << "Second range matches: " << secondPart.size() << "\n";
-
-
-
-
-
-
-        saveResultsCsv(results, options.output);
-
-        const double preparationMs =
-            std::chrono::duration<double, std::milli>(
-                compareStart - loadStart
-            ).count();
-
-        const double comparisonMs =
-            std::chrono::duration<double, std::milli>(
-                compareEnd - compareStart
-            ).count();
-
-        if (documents.size() < 2) {
-            Logger::info(
-                "At least two documents are "
-                "needed for pair comparisons"
-            );
-        }
+        std::cout
+            << std::setprecision(3)
+            << "Comparison time (ms): "
+            << milliseconds
+            << '\n'
+            << "Results saved: "
+            << outputPath
+            << '\n';
 
         Logger::info(
-            "Preparation time (ms): " +
-            std::to_string(preparationMs)
+            "Program finished successfully"
         );
-
-        Logger::info(
-            "Comparison time including start/end logs (ms): " +
-            std::to_string(comparisonMs)
-        );
-
-        Logger::info("Program finished successfully");
 
         return 0;
     }
     catch (const std::exception& error) {
-        if (loggerReady) {
-            try {
-                Logger::error(error.what());
-            }
-            catch (const std::exception&) {
-                std::cerr
-                    << "ERROR: "
-                    << error.what()
-                    << '\n';
-            }
-        }
-        else {
-            std::cerr
-                << "ERROR: "
-                << error.what()
-                << '\n';
-        }
+        std::cerr
+            << "ERROR: "
+            << error.what()
+            << '\n';
 
         return 1;
     }

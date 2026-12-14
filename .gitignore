@@ -1,9 +1,13 @@
 /bin/
 /build/
+/tests/
+
 *.exe
 *.o
 *.obj
 *.log
-/log.txt
-/results.csv
 
+log.txt
+results.csv
+
+/data/generated_*.txt
